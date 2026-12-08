@@ -133,7 +133,7 @@ function updateConnStatus(ok) {
 async function seedProductosSiHaceFalta() {
   try {
     const metaRef = db.collection('doldichipa').doc('productos_meta');
-    const metaDoc = await metaRef.get();
+    const metaDoc = await metaRef.get({ source: "server" });
     if (metaDoc.exists) return;
     const batch = db.batch();
     productosSemilla().forEach(def => {
@@ -1491,6 +1491,7 @@ function eliminarGrupoVentaUI(ids) {
 }
 
 async function eliminarGrupoVentaConfirmado(ids) {
+  if (!navigator.onLine) { showToast("Necesitás conexión para esta operación."); return; }
   for (const id of ids) {
     await eliminarVentaConfirmada(id, {
       silencioso: true
@@ -1505,6 +1506,7 @@ async function eliminarGrupoVentaConfirmado(ids) {
 }
 
 async function eliminarVentaConfirmada(id, opts) {
+  if (!navigator.onLine) { showToast("Necesitás conexión para esta operación."); return; }
   const venta = STATE.ventas.find(v => v.id === id);
   if (!venta) return;
   if (!db) {
@@ -1767,6 +1769,7 @@ function eliminarRemisUI(id) {
 }
 
 async function eliminarRemisConfirmado(id) {
+  if (!navigator.onLine) { showToast("Necesitás conexión para esta operación."); return; }
   const mov = STATE.remis.find(m => m.id === id);
   if (!mov) return;
   if (!db) {
@@ -1941,6 +1944,7 @@ function abrirRemisMov(categoria) {
 }
 
 async function confirmarRemisMov() {
+  if (!navigator.onLine) { showToast("Necesitás conexión para registrar gastos de forma segura."); return; }
   const montoInput = document.getElementById('remis-mov-monto');
   const conceptoInput = document.getElementById('remis-mov-concepto');
   const monto = parseMiles(montoInput.value);
@@ -2001,6 +2005,7 @@ function abrirAjustarCaja() {
 }
 
 async function confirmarAjustarCaja() {
+  if (!navigator.onLine) { showToast("Necesitás conexión para ajustar caja."); return; }
   const input = document.getElementById('ajustar-caja-input');
   const val = parseMiles(input.value);
   if (val < 0 || input.value.trim() === '') {
@@ -2369,6 +2374,7 @@ async function ejecutarCobro(ids, anterior) {
   const clave = (anterior ? 'anterior:' : 'venta:') + [...new Set(ids)].sort().join(',');
   if (_tachadosEnProceso.has(clave)) return;
   if (!db) { showToast('No está conectado a la nube (menú → Configuración)'); return; }
+  if (!navigator.onLine && window.doldiEncolarCobro) { window.doldiEncolarCobro(ids, anterior); return; }
   _tachadosEnProceso.add(clave);
   try {
     const resultado = await cobrarDeudasAtomico(ids, anterior);
@@ -3022,8 +3028,8 @@ async function guardarPedido() {
   // eso es lo que generaba esa espera de 1-2 segundos. El guardado real
   // se manda en paralelo, en segundo plano.
   cerrarModal('overlay-pedido-form');
-  showToastExito(esEdicion ? 'Pedido actualizado' : 'Pedido guardado');
-  if (!esEdicion) notificarPedidoNuevo({ cliente, items: itemsAGuardar });
+  showToastExito(navigator.onLine ? (esEdicion ? 'Pedido actualizado' : 'Pedido guardado') : 'Pedido pendiente de sincronización');
+  if (!esEdicion && navigator.onLine) notificarPedidoNuevo({ cliente, items: itemsAGuardar });
   pedidoItemsActual = [];
   pedidoEnvioActual = undefined;
   pedidoEditId = null;
@@ -3342,6 +3348,7 @@ function pintarLocalidadVenta() {
 }
 
 async function confirmarVenta() {
+  if (!navigator.onLine) { showToast("Sin conexión: guardá el pedido y finalizalo al volver internet."); return; }
   if (confirmandoVenta) return;
   if (carrito.length === 0) return;
   if (!pagoVentaActual) {
@@ -3962,7 +3969,7 @@ iniciarApp();
 // - No recarga si hay un formulario abierto (para no perder lo que se está cargando).
 // - Intenta una sola vez por versión, así nunca entra en un bucle.
 async function buscarActualizacion() {
-  if (!_APP_V) return;
+  if (!_APP_V || !navigator.onLine) return;
   if (document.querySelector('.overlay.show')) return;
   try {
     const r = await fetch(location.pathname + '?x=' + Date.now(), { cache: 'no-store' });

@@ -1446,3 +1446,6 @@ body.modo-repartidor .drawer-overlay { display: none !important; }
 .gasto-icono-btn { flex-shrink: 0; width: 54px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); font-size: 26px; line-height: 1; padding: 0; cursor: pointer; }
 .gasto-icono-btn:active { transform: scale(.96); }
 #gasto-picker { margin-top: 10px; }
+
+#offline-status { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--orange-soft); color: var(--text); font: inherit; font-size: 12px; line-height: 1.5; }
+#offline-status[hidden] { display:none; }

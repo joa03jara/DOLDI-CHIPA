@@ -18,7 +18,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/12.16.0/firebase-app-compat.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/12.16.0/firebase-firestore-compat.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=20261208a">
+  <link rel="stylesheet" href="styles.css?v=20261208b">
 </head>
 
 <body>
@@ -41,6 +41,7 @@
   </header>
 
   <main>
+    <div id="offline-status" role="status" aria-live="polite" hidden></div>
     <button class="back-link" id="backBar" onclick="irATab('mas')" style="display:none;">‹ Más</button>
 
     <!-- VENDER -->
@@ -787,7 +788,8 @@
     });
   </script>
 
-  <script src="script.js?v=20261208a"></script>
+  <script src="script.js?v=20261208b"></script>
+  <script src="offline.js?v=20261208b"></script>
 </body>
 
 </html>
