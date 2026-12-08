@@ -17,9 +17,11 @@
   };
   async function flush() {
     if (busy || !navigator.onLine || !db) return;
+    let ops; try { ops = read(); } catch(e) { console.warn(e); return; }
+    if (!ops.length) return;
     busy = true; paint();
     try {
-      for (const op of read()) {
+      for (const op of ops) {
         await cobrarDeudasAtomico(op.ids,op.anterior);
         localStorage.setItem(key(),JSON.stringify(read().filter(x=>x.id!==op.id)));
       }

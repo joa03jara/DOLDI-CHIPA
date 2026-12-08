@@ -16,9 +16,9 @@
   <title>Doldi Chipa · Control</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/12.16.0/firebase-app-compat.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/12.16.0/firebase-firestore-compat.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=20261208b">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/12.16.0/firebase-app-compat.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/12.16.0/firebase-firestore-compat.min.js" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261208c">
 </head>
 
 <body>
@@ -771,7 +771,6 @@
   </div>
 
   <!-- OneSignal (avisos de pedido nuevo entre celulares) -->
-  <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
   <script>
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     OneSignalDeferred.push(async function(OneSignal) {
@@ -788,8 +787,9 @@
     });
   </script>
 
-  <script src="script.js?v=20261208b"></script>
-  <script src="offline.js?v=20261208b"></script>
+  <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" async></script>
+  <script src="script.js?v=20261208c" defer></script>
+  <script src="offline.js?v=20261208c" defer></script>
 </body>
 
 </html>

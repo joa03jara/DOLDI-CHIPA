@@ -106,7 +106,7 @@ function cargandoDatos() {
 function terminoCarga(clave) {
   if (_cargado[clave]) return;
   _cargado[clave] = true;
-  if (!cargandoDatos()) renderInicio();
+  if (!cargandoDatos()) programarVistas('inicio');
 }
 let firebaseConnected = false;
 
@@ -156,8 +156,9 @@ async function seedProductosSiHaceFalta() {
 
 function attachListeners() {
   if (!db) return;
-  seedProductosSiHaceFalta();
-  db.collection('doldichipa_productos').onSnapshot(snap => {
+  // La comprobación de productos se hace después de recibir la primera lista.
+  let seedChecked = false;
+  db.collection('doldichipa_productos').onSnapshot({includeMetadataChanges:true}, snap => {
     const nuevos = {};
     snap.docs.forEach(d => {
       nuevos[d.id] = {
@@ -166,29 +167,26 @@ function attachListeners() {
       };
     });
     STATE.productos = nuevos;
-    renderAll();
-    if (document.getElementById('tab-productos').classList.contains('active')) renderProductosLista();
+    programarVistas('productos','stock','precios','ventas','pedidos','inicio','clientes','debe');
+    if (!seedChecked && !snap.metadata.fromCache) { seedChecked = true; seedProductosSiHaceFalta(); }
   }, () => {
     showToast('No se pudo leer la lista de productos');
   });
   db.collection('doldichipa').doc('stock').onSnapshot(doc => {
     STATE.stock = doc.exists ? doc.data() : {};
-    renderVender();
-    renderStock();
+    programarVistas('stock','pedidos');
   }, () => {
     showToast('No se pudo leer el stock de la nube');
   });
   db.collection('doldichipa').doc('ajustes').onSnapshot(doc => {
     STATE.controlStock = !!(doc.exists && doc.data().controlStock === true);
-    renderStock();
+    programarVistas('stock');
   }, () => {
     showToast('No se pudieron leer los ajustes de la nube');
   });
   db.collection('doldichipa').doc('precios').onSnapshot(doc => {
     STATE.precios = doc.exists ? doc.data() : {};
-    renderVender();
-    renderPrecios();
-    renderStock();
+    programarVistas('precios','stock','pedidos');
   }, () => {
     showToast('No se pudieron leer los precios de la nube');
   });
@@ -197,7 +195,7 @@ function attachListeners() {
       id: d.id,
       ...d.data()
     }));
-    if (document.getElementById('tab-pedidos').classList.contains('active')) renderPedidos();
+    programarVistas('pedidos','inicio','stock','ventas');
   }, () => {
     showToast('No se pudieron leer los pedidos de la nube');
   });
@@ -208,7 +206,7 @@ function attachListeners() {
       id: d.id,
       ...d.data()
     }));
-    renderDebe();
+    programarVistas('debe','inicio','mas');
   }, () => {
     showToast('No se pudieron leer las deudas anteriores');
   });
@@ -217,7 +215,7 @@ function attachListeners() {
       id: d.id,
       ...d.data()
     }));
-    renderDebo();
+    programarVistas('debo','inicio','mas');
   }, () => {
     showToast('No se pudieron leer las deudas de la nube');
   });
@@ -229,7 +227,7 @@ function attachListeners() {
     STATE.caja = {
       total
     };
-    renderCaja();
+    programarVistas('caja','inicio','mas');
     terminoCarga('caja');
   }, () => {
     terminoCarga('caja');
@@ -240,10 +238,7 @@ function attachListeners() {
       id: d.id,
       ...d.data()
     }));
-    renderVentas();
-    renderStock();
-    renderResumen();
-    renderDebe();
+    programarVistas('ventas','stock','debe','inicio','mas');
     terminoCarga('ventas');
   }, () => {
     terminoCarga('ventas');
@@ -254,8 +249,7 @@ function attachListeners() {
       id: d.id,
       ...d.data()
     }));
-    renderRemis();
-    renderResumen();
+    programarVistas('remis','ventas','inicio');
     terminoCarga('remis');
   }, () => {
     terminoCarga('remis');
@@ -266,8 +260,7 @@ function attachListeners() {
       id: d.id,
       ...d.data()
     }));
-    renderPremios();
-    renderClienteVenta();
+    programarVistas('clientes','checkout');
   }, () => {
     showToast('No se pudo leer el catálogo de premios');
   });
@@ -276,13 +269,13 @@ function attachListeners() {
       dni: d.id,
       ...d.data()
     }));
-    renderListaClientes();
+    programarVistas('clientes');
   }, () => {
     showToast('No se pudo leer la lista de clientes');
   });
   db.collection('doldichipa').doc('puntosConfig').onSnapshot(doc => {
     STATE.puntosPorMil = doc.exists && doc.data().porMil ? doc.data().porMil : 1;
-    renderConfigPuntos();
+    programarVistas('clientes');
   }, () => {
     showToast('No se pudo leer la configuración de puntos');
   });
@@ -2218,6 +2211,13 @@ function renderHistorial() {
 
 /* ================= DEBE (ventas entregadas pero no cobradas) ================= */
 
+function actualizarBadgeDeudas() {
+  const badge = document.getElementById('debe-badge');
+  if (!badge) return;
+  const cantidad = STATE.ventas.reduce((n,v)=>n+(v.pagado === false ? 1 : 0),0) + (STATE.cobrar || []).length;
+  badge.style.display = cantidad ? 'inline-block' : 'none';
+  badge.textContent = cantidad;
+}
 function renderDebe() {
   const wrap = document.getElementById('debe-lista');
   const totalEl = document.getElementById('debe-total');
@@ -2325,8 +2325,7 @@ async function cobrarDeudasAtomico(ids, anterior = false) {
   const caja = db.collection('doldichipa').doc('caja');
   const refs = unicos.map(id => db.collection(anterior ? 'doldichipa_cobrar' : 'doldichipa_ventas').doc(id));
   return db.runTransaction(async tx => {
-    const docs = await Promise.all(refs.map(ref => tx.get(ref)));
-    const cajaDoc = await tx.get(caja);
+    const [docs, cajaDoc] = await Promise.all([Promise.all(refs.map(ref => tx.get(ref))), tx.get(caja)]);
     const pendientes = docs.filter(d => d.exists && (anterior || d.data().pagado === false));
     if (!pendientes.length) return { cantidad: 0, monto: 0 };
     let monto = 0;
@@ -2376,6 +2375,7 @@ async function ejecutarCobro(ids, anterior) {
   if (!db) { showToast('No está conectado a la nube (menú → Configuración)'); return; }
   if (!navigator.onLine && window.doldiEncolarCobro) { window.doldiEncolarCobro(ids, anterior); return; }
   _tachadosEnProceso.add(clave);
+  showToast('Confirmando cobro…');
   try {
     const resultado = await cobrarDeudasAtomico(ids, anterior);
     // Los listeners de Firestore actualizan caja y lista de deudas.
@@ -3020,16 +3020,14 @@ async function guardarPedido() {
   // Firebase datos ya vacíos.
   const idAEditar = pedidoEditId;
   const itemsAGuardar = pedidoItemsActual;
-  const envioAGuardar = pedidoEnvioActual;
+  const envioAGuardar = pedidoEnvioActual ?? null;
   const localidadAGuardar = localidadPedidoActual;
 
-  // Actualizamos la pantalla YA MISMO (cerramos el modal, avisamos, y
-  // limpiamos el formulario) sin esperar la confirmación de Firebase —
-  // eso es lo que generaba esa espera de 1-2 segundos. El guardado real
-  // se manda en paralelo, en segundo plano.
+  // Cerramos el formulario sin esperar a la nube. El éxito y la notificación
+  // se emiten solo después de confirmar la escritura.
   cerrarModal('overlay-pedido-form');
-  showToastExito(navigator.onLine ? (esEdicion ? 'Pedido actualizado' : 'Pedido guardado') : 'Pedido pendiente de sincronización');
-  if (!esEdicion && navigator.onLine) notificarPedidoNuevo({ cliente, items: itemsAGuardar });
+  showToast(navigator.onLine ? 'Guardando pedido…' : 'Pedido pendiente de sincronización');
+
   pedidoItemsActual = [];
   pedidoEnvioActual = undefined;
   pedidoEditId = null;
@@ -3055,6 +3053,8 @@ async function guardarPedido() {
         creadoTs: Date.now()
       });
     }
+    showToastExito(esEdicion ? 'Pedido actualizado' : 'Pedido guardado');
+    if (!esEdicion && navigator.onLine) notificarPedidoNuevo({ cliente, items: itemsAGuardar });
   } catch (e) {
     showToast('⚠️ Este pedido no llegó a guardarse en la nube, revisalo');
   }
@@ -3525,11 +3525,7 @@ async function confirmarVentaInterno() {
   clienteVentaActual = null;
   premioSeleccionadoVenta = null;
 
-  renderStock();
-  renderVentas();
-  renderCaja();
-  renderPedidos();
-  renderDebe();
+  programarVistas('stock','ventas','caja','pedidos','debe','inicio','mas');
 
   // Recién ahora esperamos que las escrituras terminen de viajar a Firebase,
   // pero ya en segundo plano (el usuario no lo ve). Si alguna falla de
@@ -3921,25 +3917,43 @@ function agregarRapido(tipo) {
 
 // Cada vez que cambian ventas, gastos, caja, pedidos o deudas, se refresca
 // también Inicio y el menú Más (agrupado para no repetir trabajo).
-let _renderInicioPendiente = false;
-function programarRenderInicio() {
-  if (_renderInicioPendiente) return;
-  _renderInicioPendiente = true;
-  setTimeout(() => {
-    _renderInicioPendiente = false;
-    try { renderInicio(); renderMas(); } catch (e) {}
-  }, 0);
+// Agrupa cambios de Firestore y solo dibuja la pantalla visible.
+const _vistasPendientes = new Set();
+let _frameVistas = null;
+function programarVistas(...vistas) {
+  vistas.forEach(v => _vistasPendientes.add(v));
+  if (_frameVistas !== null) return;
+  _frameVistas = requestAnimationFrame(() => {
+    _frameVistas = null;
+    const pendientes = new Set(_vistasPendientes);
+    _vistasPendientes.clear();
+    const activa = document.querySelector('.tab-panel.active')?.id?.slice(4);
+    if (pendientes.has('debe') && activa !== 'debe') actualizarBadgeDeudas();
+    if (pendientes.has(activa)) {
+      const renders = {inicio:renderInicio, mas:renderMas, stock:renderStock,
+        precios:renderPrecios, productos:renderProductosLista, pedidos:renderPedidos,
+        caja:renderCaja, ventas:()=>{renderVentas();renderResumen();}, remis:renderRemis,
+        debe:renderDebe, debo:renderDebo, clientes:()=>{renderPremios();renderConfigPuntos();renderListaClientes();}};
+      try { renders[activa]?.(); } catch(e) { console.error('Render', activa, e); }
+    }
+    if (pendientes.has('checkout') && document.getElementById('overlay-confirm')?.classList.contains('show')) {
+      const nombre = document.getElementById('venta-cliente-nombre')?.value;
+      renderClienteVenta();
+      const input = document.getElementById('venta-cliente-nombre');
+      if (input && nombre !== undefined) input.value = nombre;
+    }
+  });
 }
-['renderVentas', 'renderRemis', 'renderCaja', 'renderDebe', 'renderDebo', 'renderPedidos'].forEach(nombre => {
+function programarRenderInicio() { programarVistas('inicio','mas'); }
+['renderVentas','renderRemis','renderCaja','renderDebe','renderDebo','renderPedidos'].forEach(nombre => {
   const original = window[nombre];
   if (typeof original !== 'function') return;
   window[nombre] = function () {
     const res = original.apply(this, arguments);
-    programarRenderInicio();
+    if (document.querySelector('#tab-inicio.active, #tab-mas.active')) programarRenderInicio();
     return res;
   };
 });
-
 /* ================= INIT ================= */
 function iniciarApp() {
   let savedTheme = 'light';
@@ -3948,7 +3962,6 @@ function iniciarApp() {
   } catch (e) {}
   applyTheme(savedTheme);
   aplicarModoRepartidor();
-  renderAll();
   if (esModoRepartidor()) irATab('pedidos');
   renderInicio();
   renderBottomNav();
