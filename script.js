@@ -436,13 +436,21 @@ async function savePrecios() {
     return false;
   }
 }
-async function saveCaja() {
+async function saveCaja(delta) {
   if (!db) {
     showToast('No está conectado a la nube (menú → Configuración)');
     return false;
   }
   try {
-    await db.collection('doldichipa').doc('caja').set(STATE.caja);
+    const ref = db.collection('doldichipa').doc('caja');
+    if (typeof delta === 'number') {
+      await db.runTransaction(async tx => {
+        const doc = await tx.get(ref);
+        tx.set(ref, { total: saldoCajaDocumento(doc) + delta }, { merge: true });
+      });
+    } else {
+      await ref.set(STATE.caja);
+    }
     return true;
   } catch (e) {
     showToast('No se pudo guardar la caja');
@@ -1505,12 +1513,13 @@ async function eliminarVentaConfirmada(id, opts) {
   }
   try {
     // Una venta "Debe" sin cobrar nunca sumó a la caja, así que no hay nada que restarle.
-    if (STATE.controlStock) STATE.stock[venta.prod] = (STATE.stock[venta.prod] || 0) + (venta.qty || 0);
+    const devolverStock = venta.stockDescontado ?? STATE.controlStock;
+    if (devolverStock) STATE.stock[venta.prod] = (STATE.stock[venta.prod] || 0) + (venta.qty || 0);
     if (venta.pagado !== false) STATE.caja.total = (STATE.caja.total || 0) - (venta.monto || 0);
     const promesas = [
       db.collection('doldichipa_ventas').doc(id).delete(),
-      ...(STATE.controlStock ? [saveStock()] : []),
-      saveCaja()
+      ...(devolverStock ? [saveStock()] : []),
+      ...(venta.pagado !== false ? [saveCaja(-(venta.monto || 0))] : [])
     ];
     // Si esta era la última venta de ese pedido, también se saca de "Completados hoy"
     if (venta.pedidoId) {
@@ -1768,7 +1777,7 @@ async function eliminarRemisConfirmado(id) {
     STATE.caja.total = (STATE.caja.total || 0) - (mov.tipo === 'ingreso' ? mov.monto : -mov.monto);
     await Promise.all([
       db.collection('doldichipa_remis').doc(id).delete(),
-      saveCaja()
+      saveCaja(-(mov.tipo === 'ingreso' ? mov.monto : -mov.monto))
     ]);
     showToastExito('Movimiento eliminado');
   } catch (e) {
@@ -1972,7 +1981,7 @@ async function confirmarRemisMov() {
         emoji,
         ...(gastoEmojiManual ? { emojiManual: true } : {})
       }),
-      saveCaja()
+      saveCaja(-monto)
     ]);
   } catch (e) {
     showToast('⚠️ Este gasto no llegó a guardarse en la nube, revisalo');
@@ -2296,62 +2305,78 @@ async function confirmarCobrar() {
   }
 }
 
-// "Me deben" es un anotador: tachar a alguien solo lo saca de la lista. No toca
-// la Caja, ni las ventas, ni el stock, ni los gastos.
+// Cobros: leer el estado real en Firestore y actualizar deuda y caja juntos.
 const _tachadosEnProceso = new Set();
 
+function saldoCajaDocumento(doc) {
+  const d = doc.exists ? doc.data() : {};
+  const saldo = typeof d.total === 'number' ? d.total : ((d.efectivo || 0) + (d.transferencia || 0));
+  if (!Number.isFinite(saldo)) throw new Error('Saldo inválido');
+  return saldo;
+}
+
+async function cobrarDeudasAtomico(ids, anterior = false) {
+  const unicos = [...new Set(ids)];
+  const caja = db.collection('doldichipa').doc('caja');
+  const refs = unicos.map(id => db.collection(anterior ? 'doldichipa_cobrar' : 'doldichipa_ventas').doc(id));
+  return db.runTransaction(async tx => {
+    const docs = await Promise.all(refs.map(ref => tx.get(ref)));
+    const cajaDoc = await tx.get(caja);
+    const pendientes = docs.filter(d => d.exists && (anterior || d.data().pagado === false));
+    if (!pendientes.length) return { cantidad: 0, monto: 0 };
+    let monto = 0;
+    for (const d of pendientes) {
+      const valor = d.data().monto;
+      if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0) throw new Error('Importe inválido');
+      monto += valor;
+    }
+    const ts = Date.now();
+    for (const d of pendientes) {
+      if (anterior) {
+        const historial = db.collection('doldichipa_cobros').doc('anterior_' + d.id);
+        tx.set(historial, { ...d.data(), deudaId: d.id, cobradoTs: ts });
+        tx.delete(d.ref);
+      } else {
+        tx.update(d.ref, { pagado: true, cobradoTs: ts, cajaAcreditada: true });
+      }
+    }
+    tx.set(caja, { total: saldoCajaDocumento(cajaDoc) + monto }, { merge: true });
+    return { cantidad: pendientes.length, monto };
+  });
+}
+
 function marcarCobrarPagadoUI(id, cliente) {
-  confirmarAccion(
-    'Ya pagó: ' + cliente,
-    'Solo se saca de la lista. No toca la Caja, ni las ventas, ni el stock.',
-    () => tacharCobrar(id)
-  );
+  confirmarAccion('Ya pagó: ' + cliente,
+    'El importe ingresará a Caja. No modifica las ventas ni el stock.',
+    () => tacharCobrar(id));
 }
 
 async function tacharCobrar(id) {
-  if (_tachadosEnProceso.has(id)) return;
-  if (!db) {
-    showToast('No está conectado a la nube (menú → Configuración)');
-    return;
-  }
-  _tachadosEnProceso.add(id);
-  try {
-    await db.collection('doldichipa_cobrar').doc(id).delete();
-    STATE.cobrar = (STATE.cobrar || []).filter(x => x.id !== id);
-    renderDebe();
-    showToastExito('Tachado de la lista');
-  } catch (e) {
-    showToast('No se pudo tachar, probá de nuevo');
-  } finally {
-    _tachadosEnProceso.delete(id);
-  }
+  await ejecutarCobro([id], true);
 }
 
 function pagarVentaUI(ids, monto, nombre) {
-  confirmarAccion(
-    'Ya pagó: ' + nombre,
-    'Solo se saca de la lista. No toca la Caja, ni las ventas, ni el stock.',
-    () => tacharVenta(ids)
-  );
+  confirmarAccion('Ya pagó: ' + nombre,
+    'Se ingresará a Caja el importe pendiente. No se descontará stock ni se duplicará la venta.',
+    () => tacharVenta(ids));
 }
 
-// Una venta anotada como "debe" se saca de la lista marcándola como pagada.
-// La venta, el stock y la Caja quedan exactamente igual.
 async function tacharVenta(ids) {
-  const clave = ids.join(',');
+  await ejecutarCobro(ids, false);
+}
+
+async function ejecutarCobro(ids, anterior) {
+  const clave = (anterior ? 'anterior:' : 'venta:') + [...new Set(ids)].sort().join(',');
   if (_tachadosEnProceso.has(clave)) return;
-  if (!db) {
-    showToast('No está conectado a la nube (menú → Configuración)');
-    return;
-  }
+  if (!db) { showToast('No está conectado a la nube (menú → Configuración)'); return; }
   _tachadosEnProceso.add(clave);
   try {
-    await Promise.all(ids.map(id => db.collection('doldichipa_ventas').doc(id).update({ pagado: true })));
-    STATE.ventas.forEach(v => { if (ids.includes(v.id)) v.pagado = true; });
-    renderDebe();
-    showToastExito('Tachado de la lista');
+    const resultado = await cobrarDeudasAtomico(ids, anterior);
+    // Los listeners de Firestore actualizan caja y lista de deudas.
+    showToastExito(resultado.cantidad ? 'Cobrado e ingresado a Caja: ' + fmtMoney(resultado.monto) : 'El cobro ya no está pendiente');
   } catch (e) {
-    showToast('No se pudo tachar, probá de nuevo');
+    console.error('Error al cobrar deuda:', e);
+    showToast('No se pudo confirmar el cobro. Revisá la conexión y probá de nuevo.');
   } finally {
     _tachadosEnProceso.delete(clave);
   }
@@ -3418,6 +3443,8 @@ async function confirmarVentaInterno() {
       envio: esUltimo ? envioSeleccionado : null,
       pedidoId: pedidoOrigenId,
       pagado: pagadoVenta,
+      stockDescontado: !!STATE.controlStock,
+      cajaAcreditada: pagadoVenta,
       clienteNombre: clienteNombreVenta || null,
       localidad: localidadVentaActual || null
     });
@@ -3431,7 +3458,7 @@ async function confirmarVentaInterno() {
   const totalVenta = items.reduce((s, i) => s + i.monto, 0) + envioMonto;
   if (pagadoVenta) {
     STATE.caja.total = (STATE.caja.total || 0) + totalVenta;
-    promesas.push(saveCaja());
+    promesas.push(saveCaja(totalVenta));
   }
 
   // Si hay un cliente cargado, sumar/descontar sus puntos también en paralelo
